@@ -1,0 +1,99 @@
+name: setup-xlings
+description: Install xlings, the package manager and environment tool, on Linux, macOS and Windows runners, and optionally its packages.
+author: openxlings
+branding:
+  icon: package
+  color: blue
+
+# THE INTERFACE IS THIS FILE'S inputs AND outputs. Within a major version they
+# only grow: an input or output is not removed, renamed or given another
+# meaning, and a default keeps what it meant. How the action installs xlings,
+# which installer it runs and where it falls back are implementation and may
+# change in any release. See README.md, "Compatibility".
+inputs:
+  version:
+    description: xlings release to install, such as 2026.12.18.1, or latest.
+    default: latest
+  mirror:
+    description: Package mirror for xlings, GLOBAL or CN.
+    default: GLOBAL
+  packages:
+    description: >
+      Packages to install, one `xlings install` argument list per line, such as
+      `xim:ninja@1.13.2-mcpp.1`. Text after `#` on a line is ignored.
+    default: ''
+  update-index:
+    description: Run `xlings update` after installing, so the package index is the newest (true or false).
+    default: 'false'
+  add-to-path:
+    description: Put xlings on PATH for the steps that follow (true or false).
+    default: 'true'
+  cache:
+    description: Keep ~/.xlings in the Actions cache between runs (true or false).
+    default: 'false'
+  cache-key:
+    description: Text added to the cache key, to keep the caches of different jobs apart.
+    default: ''
+  cache-save:
+    description: >
+      Save the cache at the end of the job when it was not restored by its exact
+      key (true or false). With false the cache is only restored, which a
+      workflow uses to let one job per host write it.
+    default: 'true'
+
+outputs:
+  version:
+    description: The installed xlings release.
+    value: ${{ steps.install.outputs.version }}
+  path:
+    description: The xlings executable itself, not a link to it, in the form a native program reads (forward slashes on Windows). It is what `MCPP_VENDORED_XLINGS` takes.
+    value: ${{ steps.install.outputs.path }}
+  home:
+    description: The xlings home directory.
+    value: ${{ steps.install.outputs.home }}
+  cache-hit:
+    description: "'true' when the cache was restored by its exact key."
+    value: ${{ steps.cache-write.outputs.cache-hit == 'true' || steps.cache-read.outputs.cache-hit == 'true' }}
+
+runs:
+  using: composite
+  steps:
+    # `latest` becomes a release here, so that the cache key, the installed
+    # version and the output all name the same one.
+    - id: resolve
+      shell: bash
+      env:
+        SETUP_XLINGS_VERSION: ${{ inputs.version }}
+        SETUP_XLINGS_PACKAGES: ${{ inputs.packages }}
+      run: bash "$GITHUB_ACTION_PATH/setup.sh" resolve
+
+    # `cache-version` in the key is the lineage of what is cached: a release of
+    # this action that changes what ~/.xlings holds raises it, so an older cache
+    # is not restored into a layout it does not fit.
+    - id: cache-write
+      if: inputs.cache == 'true' && inputs.cache-save == 'true'
+      uses: actions/cache@v4
+      with:
+        path: ~/.xlings
+        key: setup-xlings-${{ steps.resolve.outputs.cache-version }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.resolve.outputs.version }}-${{ steps.resolve.outputs.packages }}-${{ inputs.cache-key }}
+        restore-keys: |
+          setup-xlings-${{ steps.resolve.outputs.cache-version }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.resolve.outputs.version }}-
+
+    - id: cache-read
+      if: inputs.cache == 'true' && inputs.cache-save != 'true'
+      uses: actions/cache/restore@v4
+      with:
+        path: ~/.xlings
+        key: setup-xlings-${{ steps.resolve.outputs.cache-version }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.resolve.outputs.version }}-${{ steps.resolve.outputs.packages }}-${{ inputs.cache-key }}
+        restore-keys: |
+          setup-xlings-${{ steps.resolve.outputs.cache-version }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.resolve.outputs.version }}-
+
+    - id: install
+      shell: bash
+      env:
+        SETUP_XLINGS_VERSION: ${{ steps.resolve.outputs.version }}
+        SETUP_XLINGS_MIRROR: ${{ inputs.mirror }}
+        SETUP_XLINGS_PACKAGES: ${{ inputs.packages }}
+        SETUP_XLINGS_UPDATE_INDEX: ${{ inputs.update-index }}
+        SETUP_XLINGS_ADD_TO_PATH: ${{ inputs.add-to-path }}
+      run: bash "$GITHUB_ACTION_PATH/setup.sh" install

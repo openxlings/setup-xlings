@@ -1,0 +1,153 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # The latest release on every supported host, with the defaults.
+  latest:
+    name: latest (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - id: x
+        uses: ./
+      - name: The outputs describe what is installed
+        run: |
+          echo "version=${{ steps.x.outputs.version }} path=${{ steps.x.outputs.path }} home=${{ steps.x.outputs.home }}"
+          [ -n "${{ steps.x.outputs.version }}" ]
+          [ "$(xlings --version | head -1 | awk '{print $2}')" = "${{ steps.x.outputs.version }}" ]
+          [ "$("${{ steps.x.outputs.path }}" --version | head -1 | awk '{print $2}')" = "${{ steps.x.outputs.version }}" ]
+          [ -d "${{ steps.x.outputs.home }}" ]
+          [ "${{ steps.x.outputs.cache-hit }}" = false ]
+
+  # A release named, an older one that predates the bundle, and the CN mirror.
+  pinned:
+    name: pinned ${{ matrix.version }} (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+        version: [2026.12.18.1, 2026.12.5.3]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - id: x
+        uses: ./
+        with:
+          version: ${{ matrix.version }}
+          mirror: ${{ matrix.os == 'ubuntu-24.04' && 'CN' || 'GLOBAL' }}
+      - name: The named release is the active one
+        run: |
+          [ "${{ steps.x.outputs.version }}" = "${{ matrix.version }}" ]
+          [ "$(xlings --version | head -1 | awk '{print $2}')" = "${{ matrix.version }}" ]
+
+  # A package is installed and its executable is on PATH; the index is updated.
+  packages:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./
+        with:
+          update-index: true
+          packages: |
+            xim:ninja@1.13.2-mcpp.1   # a comment is ignored
+
+      - name: The package's executable is on PATH
+        run: ninja --version
+
+  # add-to-path false leaves PATH alone; the output still names the executable.
+  no-path:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - id: x
+        uses: ./
+        with:
+          add-to-path: false
+      - run: |
+          ! command -v xlings
+          "${{ steps.x.outputs.path }}" --version
+
+  # A workflow that turns off Git Bash's path conversion for its own steps
+  # still installs: the action keeps its own convention.
+  caller-pathconv:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    env:
+      MSYS_NO_PATHCONV: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./
+      - run: xlings --version
+
+  # The first job saves the cache; the second, started after it, restores it by
+  # the exact key.
+  cache-save:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - id: x
+        uses: ./
+        with:
+          cache: true
+          cache-key: ${{ github.run_id }}-${{ github.run_attempt }}
+      - run: '[ "${{ steps.x.outputs.cache-hit }}" = false ]'
+
+  cache-restore:
+    needs: cache-save
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - id: x
+        uses: ./
+        with:
+          cache: true
+          cache-key: ${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Restored by the exact key, and still working
+        run: |
+          [ "${{ steps.x.outputs.cache-hit }}" = true ]
+          xlings --version
+
+  # cache-save false only reads: a key no job saved is a miss, and the job saves nothing.
+  cache-read-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - id: x
+        uses: ./
+        with:
+          cache: true
+          cache-save: false
+          cache-key: read-only-${{ github.run_id }}
+      - run: '[ "${{ steps.x.outputs.cache-hit }}" = false ]'
