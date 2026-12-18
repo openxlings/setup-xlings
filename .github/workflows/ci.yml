@@ -88,6 +88,30 @@ jobs:
           ! command -v xlings
           "${{ steps.x.outputs.path }}" --version
 
+  # The fallback for a runner where the installer script cannot run: the
+  # release's archive is downloaded, checked and installed. A bundle (2026.12.18.1)
+  # and the zip an older release publishes (2026.12.5.3).
+  archive-fallback:
+    name: archive fallback ${{ matrix.version }}
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [2026.12.18.1, 2026.12.5.3]
+    runs-on: windows-2022
+    timeout-minutes: 30
+    env:
+      SETUP_XLINGS_TEST_ARCHIVE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - id: x
+        uses: ./
+        with:
+          version: ${{ matrix.version }}
+      - name: The release is installed and answers
+        run: |
+          [ "${{ steps.x.outputs.version }}" = "${{ matrix.version }}" ]
+          [ "$(xlings --version | head -1 | awk '{print $2}')" = "${{ matrix.version }}" ]
+
   # A workflow that turns off Git Bash's path conversion for its own steps
   # still installs: the action keeps its own convention.
   caller-pathconv:

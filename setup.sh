@@ -139,7 +139,11 @@ install_xlings() {
     # PowerShell 7: Windows PowerShell 5.1 cannot run the installer's probe
     # (openxlings/xlings#782).
     script="$tmp/quick_install.ps1"
-    if fetch_installer quick_install.ps1 "$script" \
+    # SETUP_XLINGS_TEST_ARCHIVE=1 skips the installer script, so that CI runs the
+    # fallback below on a runner where the script works. It is a test hook, not
+    # part of the interface.
+    if [ -z "${SETUP_XLINGS_TEST_ARCHIVE:-}" ] \
+       && fetch_installer quick_install.ps1 "$script" \
        && retry pwsh -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$script")"; then
       :
     else
