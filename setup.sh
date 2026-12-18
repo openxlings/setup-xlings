@@ -103,7 +103,9 @@ fetch_installer() {
 install_from_archive() {
   local tmp="$1" release="https://github.com/openxlings/xlings/releases/download/v$version" asset ok=
   for asset in "xlings-$version-openkal-bundle.tar.gz" "xlings-$version-windows-x86_64.zip"; do
-    if curl -L -fsS --retry 3 --retry-all-errors -o "$tmp/$asset" "$release/$asset"; then ok=1; break; fi
+    # No --retry-all-errors: an asset a release does not publish is a 404 to
+    # move past, not a failure to repeat.
+    if curl -L -fsS --retry 3 -o "$tmp/$asset" "$release/$asset"; then ok=1; break; fi
   done
   [ -n "$ok" ] || return 1
   if curl -L -fsS --retry 3 -o "$tmp/$asset.sha256" "$release/$asset.sha256" 2> /dev/null; then
