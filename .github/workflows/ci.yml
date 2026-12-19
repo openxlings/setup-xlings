@@ -37,14 +37,18 @@ jobs:
           [ -d "${{ steps.x.outputs.home }}" ]
           [ "${{ steps.x.outputs.cache-hit }}" = false ]
 
-  # A release named, an older one that predates the bundle, and the CN mirror.
+  # Each way xlings has been released, on every host, and the CN mirror.
+  #   2026.12.18.1  one openkal bundle for every host (the okb architecture)
+  #   2026.12.17.1  a bundle beside an archive for each host
+  #   2026.12.5.3   an archive for each host
+  #   2026.11.23.1  archives named luban-<version>-<host>
   pinned:
     name: pinned ${{ matrix.version }} (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2022]
-        version: [2026.12.18.1, 2026.12.5.3]
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, windows-2022]
+        version: [2026.12.18.1, 2026.12.17.1, 2026.12.5.3, 2026.11.23.1]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -58,6 +62,43 @@ jobs:
         run: |
           [ "${{ steps.x.outputs.version }}" = "${{ matrix.version }}" ]
           [ "$(xlings --version | head -1 | awk '{print $2}')" = "${{ matrix.version }}" ]
+      # `path` is what a program takes as its own xlings (mcpp's
+      # MCPP_VENDORED_XLINGS): the executable of the installed home, a file and
+      # not a link, which answers with the release and can be copied elsewhere
+      # and run against a home of its own.
+      - name: path is the installed home's own executable
+        run: |
+          P="${{ steps.x.outputs.path }}"; H="${{ steps.x.outputs.home }}"
+          [ -f "$P" ] && [ ! -L "$P" ]
+          case "$P" in "$H"/*) ;; *) echo "path $P is outside home $H"; exit 1 ;; esac
+          [ "$("$P" --version | head -1 | awk '{print $2}')" = "${{ matrix.version }}" ]
+      # 2026.12.17.1, the first release built as an openkal bundle, finds its
+      # image only in the XLINGS_HOME it is given: a copy of its path does not run
+      # under another one (README.md, "The executable path"). It is reported below.
+      - name: A copy of path runs against a home of its own
+        if: matrix.version != '2026.12.17.1'
+        run: |
+          P="${{ steps.x.outputs.path }}"
+          # xlings acts on the name it is run under, so the copy keeps the name.
+          T="$(mktemp -d)"; mkdir "$T/bin"; cp "$P" "$T/bin/$(basename "$P")"
+          C="$T/bin/$(basename "$P")"
+          XLINGS_HOME="$T/home" "$C" --version
+          XLINGS_HOME="$T/home" "$C" self init
+      # Reported, not judged: does a copy of `path` run where no xlings is
+      # installed (a HOME of its own, no ~/.xlings)? An xlings built as a
+      # single program does; one built as an openkal bundle is an entry that
+      # looks for its image in an installed home. The answer per release and
+      # host is what README.md says about `path`.
+      - name: Report whether path runs without an installed home
+        run: |
+          P="${{ steps.x.outputs.path }}"
+          T="$(mktemp -d)"; mkdir -p "$T/bin" "$T/h"; cp "$P" "$T/bin/$(basename "$P")"
+          C="$T/bin/$(basename "$P")"
+          W="$T/h"; if command -v cygpath > /dev/null; then W="$(cygpath -w "$T/h")"; fi
+          size="$(stat -c %s "$P" 2> /dev/null || stat -f %z "$P")"
+          if HOME="$T/h" USERPROFILE="$W" XLINGS_HOME="$T/home" "$C" --version > "$T/out" 2>&1; then r=yes; else r="no: $(head -1 "$T/out")"; fi
+          echo "standalone | ${{ matrix.version }} | ${{ matrix.os }} | $size bytes | $r"
+          echo "| ${{ matrix.version }} | ${{ matrix.os }} | $size | $r |" >> "$GITHUB_STEP_SUMMARY"
 
   # A package is installed and its executable is on PATH; the index is updated.
   packages:
@@ -88,16 +129,18 @@ jobs:
           ! command -v xlings
           "${{ steps.x.outputs.path }}" --version
 
-  # The fallback for a runner where the installer script cannot run: the
-  # release's archive is downloaded, checked and installed. A bundle (2026.12.18.1)
-  # and the zip an older release publishes (2026.12.5.3).
+  # The installer script is skipped (SETUP_XLINGS_TEST_ARCHIVE), as on a runner
+  # where it cannot run: the release's archive is downloaded, checked and
+  # installed. An asset of each era: a bundle, a bundle beside per-host archives,
+  # a per-host archive, and a luban-named one.
   archive-fallback:
-    name: archive fallback ${{ matrix.version }}
+    name: archive fallback ${{ matrix.version }} (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        version: [2026.12.18.1, 2026.12.5.3]
-    runs-on: windows-2022
+        os: [ubuntu-24.04, macos-15, windows-2022]
+        version: [2026.12.18.1, 2026.12.17.1, 2026.12.5.3, 2026.11.23.1]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
       SETUP_XLINGS_TEST_ARCHIVE: '1'

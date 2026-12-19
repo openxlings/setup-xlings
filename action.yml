@@ -46,7 +46,7 @@ outputs:
     description: The installed xlings release.
     value: ${{ steps.install.outputs.version }}
   path:
-    description: The xlings executable itself, not a link to it, in the form a native program reads (forward slashes on Windows). It is what `MCPP_VENDORED_XLINGS` takes.
+    description: The installed home's xlings executable, a file and not a link, in the form a native program reads (forward slashes on Windows). It is what `MCPP_VENDORED_XLINGS` takes; README.md, "The executable path", says what it needs for each release.
     value: ${{ steps.install.outputs.path }}
   home:
     description: The xlings home directory.
