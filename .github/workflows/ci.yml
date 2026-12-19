@@ -72,9 +72,11 @@ jobs:
           [ -f "$P" ] && [ ! -L "$P" ]
           case "$P" in "$H"/*) ;; *) echo "path $P is outside home $H"; exit 1 ;; esac
           [ "$("$P" --version | head -1 | awk '{print $2}')" = "${{ matrix.version }}" ]
-          T="$(mktemp -d)"; cp "$P" "$T/xlings-copy"
-          XLINGS_HOME="$T/home" "$T/xlings-copy" --version
-          XLINGS_HOME="$T/home" "$T/xlings-copy" self init
+          # xlings acts on the name it is run under, so the copy keeps the name.
+          T="$(mktemp -d)"; mkdir "$T/bin"; cp "$P" "$T/bin/$(basename "$P")"
+          C="$T/bin/$(basename "$P")"
+          XLINGS_HOME="$T/home" "$C" --version
+          XLINGS_HOME="$T/home" "$C" self init
       # Reported, not judged: does a copy of `path` run where no xlings is
       # installed (a HOME of its own, no ~/.xlings)? An xlings built as a
       # single program does; one built as an openkal bundle is an entry that
@@ -83,10 +85,11 @@ jobs:
       - name: Report whether path runs without an installed home
         run: |
           P="${{ steps.x.outputs.path }}"
-          T="$(mktemp -d)"; cp "$P" "$T/xlings-copy"; mkdir -p "$T/h"
+          T="$(mktemp -d)"; mkdir -p "$T/bin" "$T/h"; cp "$P" "$T/bin/$(basename "$P")"
+          C="$T/bin/$(basename "$P")"
           W="$T/h"; if command -v cygpath > /dev/null; then W="$(cygpath -w "$T/h")"; fi
           size="$(stat -c %s "$P" 2> /dev/null || stat -f %z "$P")"
-          if HOME="$T/h" USERPROFILE="$W" XLINGS_HOME="$T/home" "$T/xlings-copy" --version > "$T/out" 2>&1; then r=yes; else r="no: $(head -1 "$T/out")"; fi
+          if HOME="$T/h" USERPROFILE="$W" XLINGS_HOME="$T/home" "$C" --version > "$T/out" 2>&1; then r=yes; else r="no: $(head -1 "$T/out")"; fi
           echo "standalone | ${{ matrix.version }} | ${{ matrix.os }} | $size bytes | $r"
           echo "| ${{ matrix.version }} | ${{ matrix.os }} | $size | $r |" >> "$GITHUB_STEP_SUMMARY"
 
