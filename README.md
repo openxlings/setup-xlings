@@ -27,9 +27,26 @@ environment tool, on Linux, macOS and Windows runners, puts it on `PATH`, and ca
 | Output | Meaning |
 |---|---|
 | `version` | the installed xlings release |
-| `path` | the xlings executable itself, not a link to it, with forward slashes on Windows. A program that copies xlings takes this one, such as mcpp's `MCPP_VENDORED_XLINGS` |
+| `path` | `<home>/bin/xlings`, a file and not a link, with forward slashes on Windows. A program that runs xlings as its own takes this one, such as mcpp's `MCPP_VENDORED_XLINGS`; [what that needs](#the-executable-path) depends on the release |
 | `home` | the xlings home directory |
 | `cache-hit` | `true` when the cache was restored by its exact key |
+
+## The executable `path`
+
+`path` is the file `<home>/bin/xlings`. What a program that runs it as its own xlings needs depends on how
+the release was built. This repository's CI measures it on Linux x86_64 and arm64, macOS arm64 and Windows:
+
+| Release | The executable | Under another `XLINGS_HOME` |
+|---|---|---|
+| up to 2026.12.5.3 (2026.11.23.1 and 2026.12.5.3 measured) | one program, 12 to 22 MB | runs, with nothing installed |
+| 2026.12.17.1 | the entry of an openkal bundle | does not run: it finds its image only in the `XLINGS_HOME` it is given |
+| 2026.12.18.1 and later | the entry of an openkal bundle, 1.8 to 7.4 MB | runs while the installed `home` is on the machine, and stops with `no xlings image found` (exit 127) where there is none |
+
+So a program that takes `path` as its own xlings, as mcpp does with `MCPP_VENDORED_XLINGS` for the sandbox it
+creates, works with the first and the third row, and from 2026.12.18.1 on needs `home` to stay: keep
+`~/.xlings` (`cache: true` restores it). The xlings that `xlings self update` leaves in another home, such as
+mcpp's registry, is an entry of the same kind and has no image outside that home, so a program given it fails
+on a machine with no installed xlings. Give it the `path` of this action.
 
 ## Compatibility
 

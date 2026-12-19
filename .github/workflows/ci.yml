@@ -72,6 +72,13 @@ jobs:
           [ -f "$P" ] && [ ! -L "$P" ]
           case "$P" in "$H"/*) ;; *) echo "path $P is outside home $H"; exit 1 ;; esac
           [ "$("$P" --version | head -1 | awk '{print $2}')" = "${{ matrix.version }}" ]
+      # 2026.12.17.1, the first release built as an openkal bundle, finds its
+      # image only in the XLINGS_HOME it is given: a copy of its path does not run
+      # under another one (README.md, "The executable path"). It is reported below.
+      - name: A copy of path runs against a home of its own
+        if: matrix.version != '2026.12.17.1'
+        run: |
+          P="${{ steps.x.outputs.path }}"
           # xlings acts on the name it is run under, so the copy keeps the name.
           T="$(mktemp -d)"; mkdir "$T/bin"; cp "$P" "$T/bin/$(basename "$P")"
           C="$T/bin/$(basename "$P")"
