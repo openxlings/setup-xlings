@@ -96,32 +96,79 @@ fetch_installer() {
   return 1
 }
 
-# What the Windows installer does after it has chosen a release: download the
+# The sha256 of a file, on the hosts that have sha256sum (Linux, Git Bash) and
+# on macOS, which has shasum.
+sha256_of() {
+  if command -v sha256sum > /dev/null; then sha256sum "$1" | cut -d' ' -f1
+  else shasum -a 256 "$1" | cut -d' ' -f1; fi
+}
+
+# The release assets xlings has published, for this host, in the order to try
+# them. xlings has changed how a release is built, and an asset an older release
+# does not publish is a 404 to move past:
+#   2026.12.18.1 on   one openkal bundle for every host
+#   2026.12.17.1      a bundle beside an archive for each host
+#   2026.12.5.3       an archive for each host, xlings-<version>-<host>
+#   before that       an archive for each host, luban-<version>-<host>
+archive_assets() {
+  local plat= ext=tar.gz
+  case "$(uname -s)-$(uname -m)" in
+    Linux-x86_64)               plat=linux-x86_64 ;;
+    Linux-aarch64 | Linux-arm64) plat=linux-aarch64 ;;
+    Darwin-arm64)               plat=macosx-arm64 ;;
+    MINGW*-x86_64 | MSYS*-x86_64 | CYGWIN*-x86_64) plat=windows-x86_64; ext=zip ;;
+  esac
+  printf '%s\n' "xlings-$version-openkal-bundle.tar.gz" "xlings-$version-bundle.tar.gz"
+  if [ -n "$plat" ]; then printf '%s\n' "xlings-$version-$plat.$ext" "luban-$version-$plat.$ext"; fi
+}
+
+# What the project's installer does after it has chosen a release: download the
 # release's archive, check the sha256 published beside it when there is one,
 # unpack it and run its own `xlings self install`. It is the fallback for a
-# runner where the installer script itself cannot run.
+# runner where the installer script itself cannot run or cannot be fetched.
 install_from_archive() {
   local tmp="$1" release="https://github.com/openxlings/xlings/releases/download/v$version" asset ok=
-  for asset in "xlings-$version-openkal-bundle.tar.gz" "xlings-$version-windows-x86_64.zip"; do
+  while IFS= read -r asset; do
     # No --retry-all-errors: an asset a release does not publish is a 404 to
     # move past, not a failure to repeat.
-    if curl -L -fsS --retry 3 -o "$tmp/$asset" "$release/$asset"; then ok=1; break; fi
-  done
+    if curl -L -fsS --retry 3 -o "$tmp/$asset" "$release/$asset" 2> /dev/null; then ok=1; break; fi
+  done < <(archive_assets)
   [ -n "$ok" ] || return 1
   if curl -L -fsS --retry 3 -o "$tmp/$asset.sha256" "$release/$asset.sha256" 2> /dev/null; then
     local want have
     want="$(cut -d' ' -f1 "$tmp/$asset.sha256" | tr -d '\r')"
-    have="$(sha256sum "$tmp/$asset" | cut -d' ' -f1)"
+    have="$(sha256_of "$tmp/$asset")"
     [ "$want" = "$have" ] || die "$asset is $have, the release states $want"
   fi
+  mkdir -p "$tmp/unpacked"
   case "$asset" in
     *.zip) if command -v unzip > /dev/null; then unzip -q -o "$tmp/$asset" -d "$tmp/unpacked"; else 7z x -y -o"$tmp/unpacked" "$tmp/$asset" > /dev/null; fi ;;
-    *)     mkdir -p "$tmp/unpacked"; tar -xzf "$tmp/$asset" -C "$tmp/unpacked" ;;
+    *)     tar -xzf "$tmp/$asset" -C "$tmp/unpacked" ;;
   esac
-  local dir
-  dir="$(find "$tmp/unpacked" -maxdepth 1 -type d -name 'xlings-*' | head -1)"
-  [ -n "$dir" ] && [ -f "$dir/bin/xlings$exe" ] || return 1
+  # The unpacked directory holds bin/xlings; its name has changed between releases.
+  local bin dir
+  bin="$(find "$tmp/unpacked" -maxdepth 3 -type f -path "*/bin/xlings$exe" | head -1)"
+  [ -n "$bin" ] || return 1
+  dir="$(dirname "$(dirname "$bin")")"
   ( cd "$dir" && "./bin/xlings$exe" self install )
+}
+
+# The project's own installer script for this host, from the release's tag. It
+# returns non-zero when the script cannot be fetched or fails, so that the caller
+# can fall back to the archive.
+run_installer() {
+  local tmp="$1" script
+  if [ "$windows" = 1 ]; then
+    # PowerShell 7: Windows PowerShell 5.1 cannot run the installer's probe
+    # (openxlings/xlings#782).
+    script="$tmp/quick_install.ps1"
+    fetch_installer quick_install.ps1 "$script" \
+      && retry pwsh -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$script")"
+  else
+    script="$tmp/quick_install.sh"
+    fetch_installer quick_install.sh "$script" \
+      && retry bash "$script" "v$version" < /dev/null
+  fi
 }
 
 install_xlings() {
@@ -133,29 +180,18 @@ install_xlings() {
       return 0
     fi
   fi
-  local tmp script
+  local tmp
   tmp="$(mktemp -d)"
   export XLINGS_VERSION="$version"
   export XLINGS_NON_INTERACTIVE=1
-  if [ "$windows" = 1 ]; then
-    # PowerShell 7: Windows PowerShell 5.1 cannot run the installer's probe
-    # (openxlings/xlings#782).
-    script="$tmp/quick_install.ps1"
-    # SETUP_XLINGS_TEST_ARCHIVE=1 skips the installer script, so that CI runs the
-    # fallback below on a runner where the script works. It is a test hook, not
-    # part of the interface.
-    if [ -z "${SETUP_XLINGS_TEST_ARCHIVE:-}" ] \
-       && fetch_installer quick_install.ps1 "$script" \
-       && retry pwsh -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$script")"; then
-      :
-    else
-      log "the installer script did not run; installing from the release archive"
-      install_from_archive "$tmp" || die "xlings $version could not be installed"
-    fi
+  # SETUP_XLINGS_TEST_ARCHIVE=1 skips the installer script, so that CI runs the
+  # archive fallback on a runner where the script works. It is a test hook, not
+  # part of the interface.
+  if [ -z "${SETUP_XLINGS_TEST_ARCHIVE:-}" ] && run_installer "$tmp"; then
+    :
   else
-    script="$tmp/quick_install.sh"
-    fetch_installer quick_install.sh "$script"
-    retry bash "$script" "v$version" < /dev/null
+    log "the installer script did not run; installing from the release archive"
+    install_from_archive "$tmp" || die "xlings $version could not be installed"
   fi
   find_xlings > /dev/null || die "xlings is not in $xlings_home after installation"
 }
